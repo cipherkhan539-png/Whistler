@@ -1,0 +1,69 @@
+name: whistler-exact-render
+on: [push, workflow_dispatch]
+permissions: {contents: write}
+jobs:
+  chunk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        include:
+          - {i: 0, s: 0, e: 142}
+          - {i: 1, s: 143, e: 286}
+          - {i: 2, s: 287, e: 429}
+          - {i: 3, s: 430, e: 573}
+          - {i: 4, s: 574, e: 716}
+          - {i: 5, s: 717, e: 860}
+          - {i: 6, s: 861, e: 1003}
+          - {i: 7, s: 1004, e: 1147}
+          - {i: 8, s: 1148, e: 1290}
+          - {i: 9, s: 1291, e: 1434}
+          - {i: 10, s: 1435, e: 1577}
+          - {i: 11, s: 1578, e: 1721}
+          - {i: 12, s: 1722, e: 1864}
+          - {i: 13, s: 1865, e: 2008}
+          - {i: 14, s: 2009, e: 2151}
+          - {i: 15, s: 2152, e: 2295}
+          - {i: 16, s: 2296, e: 2438}
+          - {i: 17, s: 2439, e: 2582}
+          - {i: 18, s: 2583, e: 2725}
+          - {i: 19, s: 2726, e: 2869}
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -o whistler-exact-render.zip
+      - run: |
+          find animated-shorts-kit/code/public -name '*.b64' | while read f; do base64 -d "$f" > "${f%.b64}"; done
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg libnss3 libgbm1 libasound2t64 fontconfig fonts-liberation || sudo apt-get install -y -qq ffmpeg libnss3 libgbm1 libasound2 fontconfig
+      - working-directory: animated-shorts-kit/code
+        run: npm install --no-audit --no-fund
+      - working-directory: animated-shorts-kit/code
+        env: {VIDEO: 07_whistler}
+        run: |
+          mkdir -p out
+          npx remotion render src/index.ts Video out/chunk-${{ matrix.i }}.mp4 --frames=${{ matrix.s }}-${{ matrix.e }} --concurrency=2 --gl=swangle --codec=h264 --crf=18 --image-format=jpeg --jpeg-quality=92 --timeout=240000 --log=error
+          ffprobe -v error -show_entries stream=width,height,nb_frames -of csv=p=0 out/chunk-${{ matrix.i }}.mp4
+      - uses: actions/upload-artifact@v4
+        with: {name: 'chunk-${{ matrix.i }}', path: 'animated-shorts-kit/code/out/chunk-${{ matrix.i }}.mp4', retention-days: 7}
+  stitch:
+    needs: chunk
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: chunk-*, path: chunks, merge-multiple: true}
+      - env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          for i in $(seq 0 19); do echo "file '$PWD/chunks/chunk-$i.mp4'"; done > concat.txt
+          ffmpeg -y -v error -f concat -safe 0 -i concat.txt -c copy whistler-exact-HD.mp4
+          ffprobe -v error -show_entries stream=width,height,codec_type,r_frame_rate,nb_frames -show_entries format=duration,size -of default=noprint_wrappers=1 whistler-exact-HD.mp4
+          gh release create "whistler-exact-${{ github.run_number }}" whistler-exact-HD.mp4 --title "Whistler Exact HD" --notes "1080x1920 captions off"
+      - uses: actions/upload-artifact@v4
+        with: {name: final-HD, path: whistler-exact-HD.mp4, retention-days: 7}
